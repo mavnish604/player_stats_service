@@ -1,0 +1,22 @@
+# Virtual environments & Python artifacts
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Local SQLite cache & logs
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Build artifacts
+dist/
+build/
+*.egg-info/
