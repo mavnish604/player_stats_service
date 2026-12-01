@@ -129,6 +129,8 @@ class PlayerMatchStatsOut(BaseModel):
     raw_position: str | None = None
     minutes_played: float
     rating: float | None = None
+    goals: float = 0.0
+    assists: float = 0.0
     position_score: float | None = Field(
         default=None,
         description="0-100 Pandas-normalized performance score for the player's position.",

@@ -10,11 +10,12 @@ __pycache__/
 .env.*
 !.env.example
 
-# Local SQLite cache & logs
+# Local SQLite cache, exports & logs
 *.db
 *.sqlite
 *.sqlite3
 *.log
+exports/
 
 # Build artifacts
 dist/

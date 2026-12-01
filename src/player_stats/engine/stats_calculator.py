@@ -174,6 +174,8 @@ class StatsCalculator:
                     raw_position=raw_p.raw_position,
                     minutes_played=raw_p.minutes_played,
                     rating=raw_p.rating,
+                    goals=float(raw_p.goals),
+                    assists=float(raw_p.assists),
                     position_score=round(float(score_val), 2) if pd.notna(score_val) else None,
                     position_metrics=pos_metrics,
                     all_computed_metrics=computed,

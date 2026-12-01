@@ -53,6 +53,40 @@ def _parse_fraction(val: Any) -> tuple[float, float]:
     return num, num
 
 
+def _map_fotmob_position(
+    is_gk: bool, pos_id: int | None, usual_pos: int | None, raw_pos: Any
+) -> PositionGroup:
+    if is_gk or pos_id == 11 or usual_pos == 0:
+        return PositionGroup.GK
+    if isinstance(pos_id, int) and pos_id >= 20:
+        row, col = divmod(pos_id, 10)
+        if row in (2, 3):
+            return PositionGroup.CB if 3 <= col <= 7 else PositionGroup.FB
+        if row in (4, 5):
+            if col in (1, 2, 8, 9):
+                return PositionGroup.WB
+            return PositionGroup.DM
+        if row == 6:
+            if col in (1, 2, 8, 9):
+                return PositionGroup.WB
+            return PositionGroup.DM
+        if row == 7:
+            return PositionGroup.CM if 3 <= col <= 7 else PositionGroup.WINGER
+        if row in (8, 9):
+            return PositionGroup.CAM if 4 <= col <= 6 else PositionGroup.WINGER
+        if row >= 10:
+            return PositionGroup.ST if 4 <= col <= 6 else PositionGroup.WINGER
+    if isinstance(raw_pos, str) and not raw_pos.isdigit():
+        return normalize_position(raw_pos)
+    if usual_pos == 1:
+        return PositionGroup.CB
+    if usual_pos == 2:
+        return PositionGroup.CM
+    if usual_pos == 3:
+        return PositionGroup.ST
+    return PositionGroup.CM
+
+
 class FotMobAdapter(DataSourceAdapter):
     """FotMob JSON API adapter covering Top 5 leagues, UCL, and domestic cups."""
 
@@ -208,8 +242,13 @@ class FotMobAdapter(DataSourceAdapter):
 
             raw_pos = pdata.get("position") or pdata.get("usualPosition")
             is_gk = bool(pdata.get("isGoalkeeper"))
-            pos = PositionGroup.GK if is_gk else normalize_position(
-                str(raw_pos) if raw_pos is not None else None
+            pos_id = pdata.get("positionId")
+            usual_pos = pdata.get("usualPosition")
+            pos = _map_fotmob_position(
+                is_gk,
+                int(pos_id) if isinstance(pos_id, int) else None,
+                int(usual_pos) if isinstance(usual_pos, int) else None,
+                raw_pos,
             )
             passes_comp, passes_att = _parse_fraction(
                 flat.get("accurate_passes") or flat.get("passes")
@@ -245,7 +284,11 @@ class FotMobAdapter(DataSourceAdapter):
                     player_name=pdata.get("name", "Unknown"),
                     team=team_name,
                     is_home=is_home,
-                    raw_position="GK" if is_gk else (str(raw_pos) if raw_pos is not None else None),
+                    raw_position=(
+                        "GK"
+                        if is_gk
+                        else (str(pos_id) if pos_id is not None else (str(raw_pos) if raw_pos is not None else None))
+                    ),
                     position=pos,
                     minutes_played=minutes,
                     rating=_safe_float(flat.get("fotmob_rating"), default=0.0) or None,

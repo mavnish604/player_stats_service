@@ -134,6 +134,8 @@ def test_match_player_stats_and_analytics_endpoints(tmp_path, monkeypatch):
     assert r_player.status_code == 200
     pdata = r_player.json()["player"]
     assert pdata["player_name"] == "Erling Haaland"
+    assert pdata["goals"] == 2.0
+    assert pdata["assists"] == 0.0
     assert pdata["position_metrics"]["npxg_p90"] == 1.45
     assert pdata["position_metrics"]["aerial_duel_won_pct"] == 80.0
 
