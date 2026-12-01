@@ -16,6 +16,13 @@ class CompetitionCode(str, Enum):
     SERIE_A = "SERIE_A"  # Italy - Serie A
     LIGUE_1 = "LIGUE_1"  # France - Ligue 1
 
+    # Top 6-10 European Domestic Leagues
+    EREDIVISIE = "EREDIVISIE"  # Netherlands - Eredivisie
+    PRIMEIRA_LIGA = "PRIMEIRA_LIGA"  # Portugal - Liga Portugal
+    BELGIAN_PRO_LEAGUE = "BELGIAN_PRO_LEAGUE"  # Belgium - First Division A
+    SUPER_LIG = "SUPER_LIG"  # Turkey - Süper Lig
+    CZECH_FIRST_LEAGUE = "CZECH_FIRST_LEAGUE"  # Czechia - 1. Liga
+
     # European Competitions
     UCL = "UCL"  # UEFA Champions League
     UEL = "UEL"  # UEFA Europa League (bonus)
@@ -104,6 +111,67 @@ COMPETITIONS: dict[CompetitionCode, CompetitionInfo] = {
         understat_slug="Ligue_1",
         api_football_id=61,
         espn_slug="fra.1",
+    ),
+    # Top 6-10 European Leagues
+    CompetitionCode.EREDIVISIE: CompetitionInfo(
+        code=CompetitionCode.EREDIVISIE,
+        name="Eredivisie",
+        country="Netherlands",
+        competition_type=CompetitionType.LEAGUE,
+        fotmob_id=57,
+        sofascore_id=37,
+        fbref_id="23",
+        understat_slug=None,
+        api_football_id=88,
+        espn_slug="ned.1",
+    ),
+    CompetitionCode.PRIMEIRA_LIGA: CompetitionInfo(
+        code=CompetitionCode.PRIMEIRA_LIGA,
+        name="Liga Portugal",
+        country="Portugal",
+        competition_type=CompetitionType.LEAGUE,
+        fotmob_id=61,
+        sofascore_id=238,
+        fbref_id="32",
+        understat_slug=None,
+        api_football_id=94,
+        espn_slug="por.1",
+    ),
+    CompetitionCode.BELGIAN_PRO_LEAGUE: CompetitionInfo(
+        code=CompetitionCode.BELGIAN_PRO_LEAGUE,
+        name="Belgian Pro League",
+        country="Belgium",
+        competition_type=CompetitionType.LEAGUE,
+        fotmob_id=40,
+        sofascore_id=38,
+        fbref_id="37",
+        understat_slug=None,
+        api_football_id=144,
+        espn_slug="bel.1",
+    ),
+    CompetitionCode.SUPER_LIG: CompetitionInfo(
+        code=CompetitionCode.SUPER_LIG,
+        name="Süper Lig",
+        country="Turkey",
+        competition_type=CompetitionType.LEAGUE,
+        fotmob_id=71,
+        sofascore_id=52,
+        fbref_id="26",
+        understat_slug=None,
+        api_football_id=203,
+        espn_slug="tur.1",
+    ),
+    CompetitionCode.CZECH_FIRST_LEAGUE: CompetitionInfo(
+        code=CompetitionCode.CZECH_FIRST_LEAGUE,
+        name="Czech First League",
+        country="Czechia",
+        competition_type=CompetitionType.LEAGUE,
+        fotmob_id=122,
+        sofascore_id=172,
+        fbref_id="66",
+        understat_slug=None,
+        api_football_id=345,
+        espn_slug="cze.1",
     ),
     # European Competitions
     CompetitionCode.UCL: CompetitionInfo(
@@ -237,6 +305,12 @@ def resolve_competition(identifier: str) -> CompetitionInfo | None:
         "CONFERENCE_LEAGUE": CompetitionCode.UECL,
         "CARABAO_CUP": CompetitionCode.EFL_CUP,
         "LEAGUE_CUP": CompetitionCode.EFL_CUP,
+        "LIGA_PORTUGAL": CompetitionCode.PRIMEIRA_LIGA,
+        "JUPILER_PRO_LEAGUE": CompetitionCode.BELGIAN_PRO_LEAGUE,
+        "FIRST_DIVISION_A": CompetitionCode.BELGIAN_PRO_LEAGUE,
+        "SUPERLIG": CompetitionCode.SUPER_LIG,
+        "1_LIGA": CompetitionCode.CZECH_FIRST_LEAGUE,
+        "CHANCE_LIGA": CompetitionCode.CZECH_FIRST_LEAGUE,
     }
     if key in aliases:
         return COMPETITIONS[aliases[key]]
