@@ -78,7 +78,10 @@ def _make_client(tmp_path) -> TestClient:
     return client
 
 
-def test_metadata_and_health_endpoints(tmp_path):
+def test_metadata_and_health_endpoints(tmp_path, monkeypatch):
+    from player_stats.config import settings
+
+    monkeypatch.setattr(settings, "api_keys", "")
     client = _make_client(tmp_path)
 
     r_health = client.get("/health")
@@ -99,7 +102,10 @@ def test_metadata_and_health_endpoints(tmp_path):
     assert r_src.json()["sources"][0]["source"] == "mock_primary"
 
 
-def test_match_player_stats_and_analytics_endpoints(tmp_path):
+def test_match_player_stats_and_analytics_endpoints(tmp_path, monkeypatch):
+    from player_stats.config import settings
+
+    monkeypatch.setattr(settings, "api_keys", "")
     client = _make_client(tmp_path)
 
     r_match = client.get(

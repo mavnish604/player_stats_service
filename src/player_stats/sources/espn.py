@@ -62,17 +62,56 @@ class ESPNAdapter(DataSourceAdapter):
 
         if query.match_date:
             dates_param = query.match_date.strftime("%Y%m%d")
-        else:
-            start_yr = int(query.season_start_year)
-            dates_param = f"{start_yr}0801-{start_yr + 1}0630"
+            resp = await self._request_with_retry(
+                client,
+                "GET",
+                f"{self.BASE_URL}/{slug}/scoreboard",
+                params={"dates": dates_param, "limit": 200},
+            )
+            matched = self._match_in_events(resp.json().get("events") or [], query)
+            if matched:
+                return matched
 
-        resp = await self._request_with_retry(
-            client,
-            "GET",
-            f"{self.BASE_URL}/{slug}/scoreboard",
-            params={"dates": dates_param, "limit": 500},
+        # Use /teams -> /teams/{id}/schedule (reliable across the whole season without 400 errors)
+        teams_resp = await self._request_with_retry(
+            client, "GET", f"{self.BASE_URL}/{slug}/teams", params={"limit": 100}
         )
-        events = resp.json().get("events") or []
+        leagues = (teams_resp.json().get("sports") or [{}])[0].get("leagues") or [{}]
+        teams = leagues[0].get("teams") or []
+
+        target_team_id: str | None = None
+        for t_entry in teams:
+            t = t_entry.get("team") or {}
+            t_name = t.get("displayName") or t.get("shortDisplayName") or t.get("name") or ""
+            if names_match(t_name, query.home_team) or names_match(t_name, query.away_team):
+                target_team_id = str(t["id"])
+                break
+
+        if target_team_id:
+            sched_resp = await self._request_with_retry(
+                client,
+                "GET",
+                f"{self.BASE_URL}/{slug}/teams/{target_team_id}/schedule",
+                params={"season": query.season_start_year},
+            )
+            matched = self._match_in_events(sched_resp.json().get("events") or [], query)
+            if matched:
+                return matched
+
+        # Final fallback: current scoreboard
+        sb_resp = await self._request_with_retry(
+            client, "GET", f"{self.BASE_URL}/{slug}/scoreboard"
+        )
+        matched = self._match_in_events(sb_resp.json().get("events") or [], query)
+        if matched:
+            return matched
+
+        raise DataSourceError(
+            f"ESPN: match {query.home_team} vs {query.away_team} not found in {slug}"
+        )
+
+    @staticmethod
+    def _match_in_events(events: list[dict[str, Any]], query: MatchQuery) -> dict[str, Any] | None:
         for ev in events:
             comps = ev.get("competitions") or []
             if not comps:
@@ -86,10 +125,7 @@ class ESPNAdapter(DataSourceAdapter):
             away_name = (away_obj.get("team") or {}).get("displayName", "")
             if names_match(home_name, query.home_team) and names_match(away_name, query.away_team):
                 return ev
-
-        raise DataSourceError(
-            f"ESPN: match {query.home_team} vs {query.away_team} not found in {slug}"
-        )
+        return None
 
     def _parse_summary(
         self,

@@ -38,6 +38,16 @@ class MatchQuery(BaseModel):
         match = re.search(r"(20\d{2})", self.season)
         return match.group(1) if match else "2024"
 
+    @property
+    def season_full(self) -> str:
+        yr = int(self.season_start_year)
+        return f"{yr}-{yr + 1}"
+
+    @property
+    def season_slash(self) -> str:
+        yr = int(self.season_start_year)
+        return f"{yr}/{yr + 1}"
+
 
 class SourceResult(BaseModel):
     source_name: str
@@ -153,11 +163,21 @@ class DataSourceAdapter(ABC):
                 )
                 if resp.status_code in (429, 500, 502, 503, 504):
                     raise DataSourceError(f"{self.name} HTTP {resp.status_code} for {url}")
+                if 400 <= resp.status_code < 500:
+                    raise DataSourceError(
+                        f"{self.name} HTTP {resp.status_code} (non-retryable) for {url}"
+                    )
                 resp.raise_for_status()
                 return resp
-            except (httpx.HTTPError, DataSourceError) as exc:
+            except httpx.HTTPStatusError as exc:
+                if 400 <= exc.response.status_code < 500 and exc.response.status_code != 429:
+                    raise DataSourceError(f"{self.name} HTTP {exc.response.status_code} for {url}") from exc
                 last_exc = exc
-                if attempt < settings.http_max_retries:
-                    await asyncio.sleep(settings.http_retry_backoff_base * (2**attempt))
+            except (httpx.HTTPError, DataSourceError) as exc:
+                if "non-retryable" in str(exc):
+                    raise
+                last_exc = exc
+            if attempt < settings.http_max_retries:
+                await asyncio.sleep(settings.http_retry_backoff_base * (2**attempt))
 
         raise DataSourceError(f"{self.name} request failed: {last_exc}") from last_exc

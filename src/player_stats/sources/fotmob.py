@@ -1,6 +1,8 @@
 from datetime import datetime
+import json
 from typing import Any
 
+from bs4 import BeautifulSoup
 import httpx
 
 from player_stats.config import settings
@@ -68,29 +70,57 @@ class FotMobAdapter(DataSourceAdapter):
         if not query.competition.fotmob_id:
             raise DataSourceError(f"FotMob does not support {query.competition.code.value}")
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(follow_redirects=True) as client:
             match_id = query.match_id
+            page_url: str | None = None
             if not match_id:
-                match_id = await self._find_match_id(client, query)
+                match_id, page_url = await self._find_match_id(client, query)
 
+            try:
+                resp = await self._request_with_retry(
+                    client,
+                    "GET",
+                    f"{self.BASE_URL}/matchDetails",
+                    params={"matchId": match_id},
+                )
+                data = resp.json()
+            except DataSourceError as exc:
+                if ("401" in str(exc) or "403" in str(exc)) and page_url:
+                    data = await self._fetch_next_data(client, f"https://www.fotmob.com{page_url}")
+                else:
+                    raise
+            return self._parse_match_details(data, query, str(match_id))
+
+    async def _fetch_next_data(self, client: httpx.AsyncClient, url: str) -> dict[str, Any]:
+        resp = await self._request_with_retry(client, "GET", url)
+        soup = BeautifulSoup(resp.text, "lxml")
+        script = soup.find("script", id="__NEXT_DATA__")
+        if not script or not script.string:
+            raise DataSourceError(f"FotMob SSR: __NEXT_DATA__ not found at {url}")
+        nd = json.loads(script.string)
+        return (nd.get("props") or {}).get("pageProps") or {}
+
+    async def _find_match_id(
+        self, client: httpx.AsyncClient, query: MatchQuery
+    ) -> tuple[str, str | None]:
+        season_param = query.season_slash
+        try:
             resp = await self._request_with_retry(
                 client,
                 "GET",
-                f"{self.BASE_URL}/matchDetails",
-                params={"matchId": match_id},
+                f"{self.BASE_URL}/leagues",
+                params={"id": query.competition.fotmob_id, "season": season_param},
             )
             data = resp.json()
-            return self._parse_match_details(data, query, str(match_id))
+        except DataSourceError as exc:
+            if "401" in str(exc) or "403" in str(exc):
+                data = await self._fetch_next_data(
+                    client,
+                    f"https://www.fotmob.com/leagues/{query.competition.fotmob_id}/matches/league",
+                )
+            else:
+                raise
 
-    async def _find_match_id(self, client: httpx.AsyncClient, query: MatchQuery) -> str:
-        season_param = query.season.replace("-", "/")
-        resp = await self._request_with_retry(
-            client,
-            "GET",
-            f"{self.BASE_URL}/leagues",
-            params={"id": query.competition.fotmob_id, "season": season_param},
-        )
-        data = resp.json()
         fixtures = (
             data.get("matches", {}).get("allMatches")
             or data.get("fixtures", {}).get("allMatches")
@@ -111,7 +141,7 @@ class FotMobAdapter(DataSourceAdapter):
                             continue
                     except ValueError:
                         pass
-            return str(m["id"])
+            return str(m["id"]), m.get("pageUrl")
 
         raise DataSourceError(
             f"FotMob: match {query.home_team} vs {query.away_team} not found in {query.competition.code.value}"
