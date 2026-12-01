@@ -334,8 +334,19 @@ class FotMobAdapter(DataSourceAdapter):
                     ),
                     saves=saves,
                     shots_on_target_against=sot_against,
-                    crosses_stopped=_safe_float(flat.get("high_claims")),
-                    crosses_faced=_safe_float(flat.get("high_claims")) + _safe_float(flat.get("punches")),
+                    crosses_stopped=_safe_float(
+                        flat.get("keeper_high_claim")
+                        or flat.get("high_claim")
+                        or flat.get("high_claims")
+                    ),
+                    crosses_faced=(
+                        _safe_float(
+                            flat.get("keeper_high_claim")
+                            or flat.get("high_claim")
+                            or flat.get("high_claims")
+                        )
+                        + _safe_float(flat.get("punches"))
+                    ),
                     defensive_actions_outside_box=_safe_float(flat.get("keeper_sweeper")),
                     sources=[self.name],
                 )
