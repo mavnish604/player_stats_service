@@ -1,0 +1,30 @@
+name: Sync Rankings DB (Every 6 Hours)
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      season:
+        description: "Season in YYYY-YYYY format"
+        required: false
+        default: "2026-2027"
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Rankings DB Sync
+        env:
+          API_KEY: ${{ secrets.PLAYER_STATS_API_KEY }}
+          SEASON: ${{ github.event.inputs.season || '2026-2027' }}
+        run: |
+          if [ -z "$API_KEY" ]; then
+            echo "Error: PLAYER_STATS_API_KEY secret is not set."
+            exit 1
+          fi
+
+          curl --fail-with-body --silent --show-error -X POST \
+            -H "X-API-Key: ${API_KEY}" \
+            "https://player-stats-service-5cc984ca.fastapicloud.dev/api/v1/admin/sync-rankings-db?season=${SEASON}&background=true"
+          echo ""
