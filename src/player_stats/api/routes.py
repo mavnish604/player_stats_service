@@ -1,10 +1,12 @@
 from datetime import date, datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from player_stats.api.security import verify_api_key
+from player_stats.config import settings
 from player_stats.engine.stats_calculator import StatsCalculator
+from player_stats.rankings.sync_service import RankingsSyncManager
 from player_stats.models.competitions import (
     COMPETITIONS,
     CompetitionInfo,
@@ -30,6 +32,12 @@ protected = APIRouter(dependencies=[Depends(verify_api_key)])
 
 def get_orchestrator(request: Request) -> SourceOrchestrator:
     return request.app.state.orchestrator
+
+
+def get_sync_manager(request: Request) -> RankingsSyncManager:
+    if not hasattr(request.app.state, "sync_manager"):
+        request.app.state.sync_manager = RankingsSyncManager()
+    return request.app.state.sync_manager
 
 
 @router.get("/health", tags=["Operations"])
@@ -313,6 +321,54 @@ async def compare_players(
         "missing_players": missing,
         "sources_used": res.sources_used,
     }
+
+
+@protected.post(
+    "/api/v1/admin/sync-rankings-db",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["Admin / Cron"],
+)
+async def trigger_rankings_db_sync(
+    season: str = Query(
+        default="2026-2027",
+        pattern=r"^\d{4}-\d{4}$",
+        description="Season in YYYY-YYYY format (e.g. 2026-2027)",
+    ),
+    background: bool = Query(
+        default=True,
+        description="Run sync in background (recommended for cron jobs to avoid HTTP timeouts).",
+    ),
+    sync_manager: RankingsSyncManager = Depends(get_sync_manager),
+) -> dict:
+    if not settings.ranking_database_url:
+        raise HTTPException(
+            status_code=500,
+            detail="RANKING_DATABASE_URL is not configured on the server.",
+        )
+
+    if background:
+        started = await sync_manager.trigger_background(season=season)
+        if not started:
+            return {
+                "status": "already_running",
+                "message": "A rankings DB sync is already in progress.",
+                "details": sync_manager.status_dict(),
+            }
+        return {
+            "status": "started",
+            "season": season,
+            "message": "Rankings DB sync started in background. Poll /api/v1/admin/sync-rankings-db/status for progress.",
+        }
+
+    result = await sync_manager.run_blocking(season=season)
+    return {"status": "completed", "result": result}
+
+
+@protected.get("/api/v1/admin/sync-rankings-db/status", tags=["Admin / Cron"])
+async def get_rankings_db_sync_status(
+    sync_manager: RankingsSyncManager = Depends(get_sync_manager),
+) -> dict:
+    return sync_manager.status_dict()
 
 
 router.include_router(protected)

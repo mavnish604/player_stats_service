@@ -1,3 +1,4 @@
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -45,6 +46,13 @@ class Settings(BaseSettings):
     # Optional API keys for paid/registered backup providers
     api_football_key: str | None = None
     football_data_api_key: str | None = None
+
+    # External Rankings PostgreSQL Database URL
+    ranking_database_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("RANKING_DATABASE_URL", "PLAYER_STATS_RANKING_DATABASE_URL"),
+    )
+    sync_cache_db_path: str = "season_sync_cache.db"
 
     # Rate limits (requests per minute per upstream)
     fotmob_rpm: int = 30

@@ -8,6 +8,7 @@ import uvicorn
 
 from player_stats.api.routes import router
 from player_stats.config import settings
+from player_stats.rankings.sync_service import RankingsSyncManager
 from player_stats.sources.orchestrator import SourceOrchestrator
 
 logging.basicConfig(
@@ -19,6 +20,7 @@ logging.basicConfig(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.orchestrator = SourceOrchestrator()
+    app.state.sync_manager = RankingsSyncManager()
     yield
 
 
