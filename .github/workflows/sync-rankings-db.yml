@@ -16,11 +16,12 @@ jobs:
     steps:
       - name: Trigger Rankings DB Sync
         env:
-          API_KEY: ${{ secrets.PLAYER_STATS_API_KEY }}
+          API_KEY: ${{ secrets.PLAYER_STATS_API_KEY || secrets.PLAYER_STATS_API_KEYS }}
           SEASON: ${{ github.event.inputs.season || '2026-2027' }}
         run: |
+          API_KEY="${API_KEY%%,*}"
           if [ -z "$API_KEY" ]; then
-            echo "Error: PLAYER_STATS_API_KEY secret is not set."
+            echo "Error: PLAYER_STATS_API_KEY / PLAYER_STATS_API_KEYS secret is not set."
             exit 1
           fi
 
