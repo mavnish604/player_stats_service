@@ -14,18 +14,30 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Rankings DB Sync
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python & dependencies
+        run: uv sync --no-dev
+
+      - name: Restore match stats cache
+        uses: actions/cache@v4
+        with:
+          path: season_sync_cache.db
+          key: season-sync-cache-${{ github.run_id }}
+          restore-keys: |
+            season-sync-cache-
+
+      - name: Sync latest player stats to PostgreSQL
         env:
-          API_KEY: ${{ secrets.PLAYER_STATS_API_KEY || secrets.PLAYER_STATS_API_KEYS }}
+          RANKING_DATABASE_URL: ${{ secrets.RANKING_DATABASE_URL }}
           SEASON: ${{ github.event.inputs.season || '2026-2027' }}
         run: |
-          API_KEY="${API_KEY%%,*}"
-          if [ -z "$API_KEY" ]; then
-            echo "Error: PLAYER_STATS_API_KEY / PLAYER_STATS_API_KEYS secret is not set."
+          if [ -z "$RANKING_DATABASE_URL" ]; then
+            echo "Error: RANKING_DATABASE_URL secret is not set."
             exit 1
           fi
-
-          curl --fail-with-body --silent --show-error -X POST \
-            -H "X-API-Key: ${API_KEY}" \
-            "https://player-stats-service-5cc984ca.fastapicloud.dev/api/v1/admin/sync-rankings-db?season=${SEASON}&background=true"
-          echo ""
+          uv run python -m player_stats.rankings.sync_service --season "$SEASON"

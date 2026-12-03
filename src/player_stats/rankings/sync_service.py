@@ -690,3 +690,18 @@ class RankingsSyncManager:
             "last_result": self.last_result,
             "last_error": self.last_error,
         }
+
+
+if __name__ == "__main__":
+    import argparse
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    )
+    parser = argparse.ArgumentParser(description="Sync season player stats into RANKING_DATABASE_URL.")
+    parser.add_argument("--season", default="2026-2027", help="Season in YYYY-YYYY format")
+    args = parser.parse_args()
+
+    result = asyncio.run(sync_season_to_rankings_db(season=args.season))
+    print(json.dumps(result, indent=2))
