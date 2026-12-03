@@ -564,7 +564,7 @@ def _upsert_rankings_postgres(
 
 async def sync_season_to_rankings_db(season: str = "2026-2027") -> dict[str, Any]:
     """Fetch all finished matches, compute stats, and upsert player stats to Postgres."""
-    db_url = settings.ranking_database_url
+    db_url = (settings.ranking_database_url or "").strip()
     if not db_url:
         raise RuntimeError("RANKING_DATABASE_URL is not configured")
 
@@ -572,6 +572,7 @@ async def sync_season_to_rankings_db(season: str = "2026-2027") -> dict[str, Any
     cache = MatchCache(db_path=settings.sync_cache_db_path, max_memory_items=4096)
     adapter = FotMobAdapter()
     espn_adapter = ESPNAdapter()
+    espn_adapter.rate_limiter.max_requests = 120
     sem = asyncio.Semaphore(16)
 
     async with httpx.AsyncClient(headers=DEFAULT_HEADERS, follow_redirects=True) as client:

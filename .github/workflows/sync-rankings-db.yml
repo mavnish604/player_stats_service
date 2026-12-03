@@ -24,7 +24,8 @@ jobs:
         run: uv sync --no-dev
 
       - name: Restore match stats cache
-        uses: actions/cache@v4
+        id: cache-restore
+        uses: actions/cache/restore@v4
         with:
           path: season_sync_cache.db
           key: season-sync-cache-${{ github.run_id }}
@@ -41,3 +42,10 @@ jobs:
             exit 1
           fi
           uv run python -m player_stats.rankings.sync_service --season "$SEASON"
+
+      - name: Save match stats cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: season_sync_cache.db
+          key: season-sync-cache-${{ github.run_id }}
