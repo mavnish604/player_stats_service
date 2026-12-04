@@ -461,6 +461,76 @@ def _aggregate_season_players(
     return aggregated_raw, extra_meta
 
 
+def _dedupe_and_resolve_player_ids(
+    cur: psycopg.Cursor,
+    incoming_keys: list[tuple[str, str]],
+) -> dict[tuple[str, str], int]:
+    """Resolve player_ids using accent/case-insensitive matching and merge existing duplicates."""
+    cur.execute("SELECT player_name, team, player_id FROM rankings.player_team_keys ORDER BY player_id ASC")
+    existing_rows = cur.fetchall()
+
+    norm_groups: dict[tuple[str, str], list[tuple[str, str, int]]] = defaultdict(list)
+    for k_name, k_team, pid in existing_rows:
+        norm_groups[(normalize_name(k_name), normalize_name(k_team))].append((k_name, k_team, pid))
+
+    duplicate_pids: list[int] = []
+    canonical_by_norm: dict[tuple[str, str], tuple[str, str, int]] = {}
+    for norm_key, entries in norm_groups.items():
+        canonical_by_norm[norm_key] = entries[0]
+        for _, _, dup_pid in entries[1:]:
+            duplicate_pids.append(dup_pid)
+
+    if duplicate_pids:
+        for pos in PositionGroup:
+            cur.execute(
+                sql.SQL("DELETE FROM rankings.{} WHERE player_id = ANY(%s)").format(
+                    sql.Identifier(pos.value.lower())
+                ),
+                (duplicate_pids,),
+            )
+        cur.execute("DELETE FROM rankings.player_team_keys WHERE player_id = ANY(%s)", (duplicate_pids,))
+        cur.execute("DELETE FROM rankings.players WHERE player_id = ANY(%s)", (duplicate_pids,))
+
+    player_ids: dict[tuple[str, str], int] = {}
+    to_insert: list[tuple[str, str]] = []
+    for name, team in incoming_keys:
+        norm_key = (normalize_name(name), normalize_name(team))
+        if norm_key in canonical_by_norm:
+            player_ids[(name, team)] = canonical_by_norm[norm_key][2]
+        else:
+            to_insert.append((name, team))
+
+    if to_insert:
+        cur.execute(
+            "CREATE TEMP TABLE new_player_keys ("
+            "player_name TEXT NOT NULL, team TEXT NOT NULL) ON COMMIT DROP"
+        )
+        with cur.copy("COPY new_player_keys (player_name, team) FROM STDIN") as copy:
+            for item in to_insert:
+                copy.write_row(item)
+        cur.execute(
+            """
+            CREATE TEMP TABLE inserted_player_keys ON COMMIT DROP AS
+            SELECT n.player_name, n.team,
+                   nextval(pg_get_serial_sequence('rankings.players', 'player_id')) AS player_id
+            FROM new_player_keys n
+            """
+        )
+        cur.execute(
+            "INSERT INTO rankings.players (player_id, player_name) OVERRIDING SYSTEM VALUE "
+            "SELECT player_id, player_name FROM inserted_player_keys"
+        )
+        cur.execute(
+            "INSERT INTO rankings.player_team_keys (player_name, team, player_id) "
+            "SELECT player_name, team, player_id FROM inserted_player_keys"
+        )
+        cur.execute("SELECT player_name, team, player_id FROM inserted_player_keys")
+        for name, team, pid in cur.fetchall():
+            player_ids[(name, team)] = pid
+
+    return player_ids
+
+
 def _upsert_rankings_postgres(
     db_url: str,
     season: str,
@@ -471,11 +541,6 @@ def _upsert_rankings_postgres(
         with conn.cursor() as cur:
             cur.execute(SCHEMA_SQL)
             cur.execute("SELECT pg_advisory_xact_lock(hashtext('rankings.import_season'))")
-            cur.execute(
-                "CREATE TEMP TABLE incoming_player_keys ("
-                "player_name TEXT NOT NULL, team TEXT NOT NULL, "
-                "PRIMARY KEY (player_name, team)) ON COMMIT DROP"
-            )
 
             keys = sorted(
                 {
@@ -484,34 +549,7 @@ def _upsert_rankings_postgres(
                     for row in rows
                 }
             )
-            with cur.copy("COPY incoming_player_keys (player_name, team) FROM STDIN") as copy:
-                for key in keys:
-                    copy.write_row(key)
-
-            cur.execute(
-                """
-                CREATE TEMP TABLE new_player_keys ON COMMIT DROP AS
-                SELECT incoming.player_name, incoming.team,
-                       nextval(pg_get_serial_sequence('rankings.players', 'player_id')) AS player_id
-                FROM incoming_player_keys AS incoming
-                LEFT JOIN rankings.player_team_keys AS existing USING (player_name, team)
-                WHERE existing.player_id IS NULL
-                """
-            )
-            cur.execute(
-                "INSERT INTO rankings.players (player_id, player_name) OVERRIDING SYSTEM VALUE "
-                "SELECT player_id, player_name FROM new_player_keys"
-            )
-            cur.execute(
-                "INSERT INTO rankings.player_team_keys (player_name, team, player_id) "
-                "SELECT player_name, team, player_id FROM new_player_keys"
-            )
-            cur.execute(
-                "SELECT k.player_name, k.team, k.player_id "
-                "FROM rankings.player_team_keys k "
-                "JOIN incoming_player_keys i USING (player_name, team)"
-            )
-            player_ids = {(name, team): pid for name, team, pid in cur.fetchall()}
+            player_ids = _dedupe_and_resolve_player_ids(cur, keys)
 
             counts: dict[str, int] = {}
             for pos, rows in stats_by_pos.items():
@@ -546,11 +584,16 @@ def _upsert_rankings_postgres(
                 )
 
                 batch = []
+                seen_batch: set[int] = set()
                 for row in rows:
                     pkey = (str(row["player_name"]), str(row["team"]))
+                    pid = player_ids[pkey]
+                    if pid in seen_batch:
+                        continue
+                    seen_batch.add(pid)
                     batch.append(
                         [
-                            player_ids[pkey],
+                            pid,
                             season,
                             str(row["team"]),
                             str(row["competitions"]),
