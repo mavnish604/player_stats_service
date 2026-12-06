@@ -551,6 +551,35 @@ def _upsert_rankings_postgres(
             )
             player_ids = _dedupe_and_resolve_player_ids(cur, keys)
 
+            # Remove stale rows from other position tables if a player's dominant position changed
+            cur.execute(
+                "CREATE TEMP TABLE synced_positions ("
+                "player_id BIGINT NOT NULL, team TEXT NOT NULL, pos TEXT NOT NULL, "
+                "PRIMARY KEY (player_id, team)) ON COMMIT DROP"
+            )
+            pos_rows = []
+            seen_sp: set[tuple[int, str]] = set()
+            for pos, rows in stats_by_pos.items():
+                for row in rows:
+                    pid = player_ids[(str(row["player_name"]), str(row["team"]))]
+                    t_name = str(row["team"])
+                    if (pid, t_name) not in seen_sp:
+                        seen_sp.add((pid, t_name))
+                        pos_rows.append((pid, t_name, pos.value))
+            with cur.copy("COPY synced_positions (player_id, team, pos) FROM STDIN") as copy:
+                for pr in pos_rows:
+                    copy.write_row(pr)
+            for pos in PositionGroup:
+                cur.execute(
+                    sql.SQL(
+                        "DELETE FROM rankings.{} t "
+                        "USING synced_positions sp "
+                        "WHERE t.season = %s AND t.player_id = sp.player_id "
+                        "AND t.team = sp.team AND sp.pos <> %s"
+                    ).format(sql.Identifier(pos.value.lower())),
+                    (season, pos.value),
+                )
+
             counts: dict[str, int] = {}
             for pos, rows in stats_by_pos.items():
                 if not rows:
