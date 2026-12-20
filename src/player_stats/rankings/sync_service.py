@@ -31,8 +31,6 @@ PLAYER_POSITION_OVERRIDES: dict[str, PositionGroup] = {
     "pedri": PositionGroup.CM,
     "rodri": PositionGroup.CM,
     "rodrigo hernandez": PositionGroup.CM,
-    "gerard martin": PositionGroup.FB,
-    "gerrad martin": PositionGroup.FB,
 }
 
 SCHEMA_SQL = """
