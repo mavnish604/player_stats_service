@@ -1,5 +1,6 @@
 import asyncio
 from collections import Counter, defaultdict
+from datetime import datetime
 import json
 from pathlib import Path
 import time
@@ -14,7 +15,8 @@ from player_stats.models.competitions import COMPETITIONS, CompetitionCode, Comp
 from player_stats.models.positions import POSITION_METRICS, PositionGroup
 from player_stats.models.stats import RawPlayerMatchStats
 from player_stats.resilience.cache import MatchCache
-from player_stats.sources.base import DEFAULT_HEADERS, MatchQuery
+from player_stats.sources.base import DEFAULT_HEADERS, MatchQuery, normalize_name
+from player_stats.sources.espn import ESPNAdapter
 from player_stats.sources.fotmob import FotMobAdapter
 
 
@@ -22,6 +24,12 @@ OUTPUT_DIR = Path("exports/season_2026_2027")
 CACHE_DB = "exports/season_export_cache.db"
 SEASON = "2026-2027"
 CONCURRENCY = 16
+
+PLAYER_POSITION_OVERRIDES: dict[str, PositionGroup] = {
+    "pedri": PositionGroup.CM,
+    "rodri": PositionGroup.CM,
+    "rodrigo hernandez": PositionGroup.CM,
+}
 
 
 async def fetch_league_finished_matches(
@@ -49,6 +57,7 @@ async def fetch_match_players(
     client: httpx.AsyncClient,
     sem: asyncio.Semaphore,
     adapter: FotMobAdapter,
+    espn_adapter: ESPNAdapter,
     cache: MatchCache,
     comp: CompetitionInfo,
     match_meta: dict[str, Any],
@@ -56,8 +65,18 @@ async def fetch_match_players(
     match_id = str(match_meta["id"])
     cache_key = f"export:{comp.code.value}:{match_id}"
     cached, _ = await cache.get(cache_key, allow_stale=True)
-    if cached is not None:
+    if cached is not None and cached.get("players"):
         return comp.code, [RawPlayerMatchStats(**p) for p in cached["players"]]
+    if cached is not None and cached.get("checked_espn"):
+        return comp.code, []
+
+    match_date = None
+    utc_str = (match_meta.get("status") or {}).get("utcTime")
+    if utc_str:
+        try:
+            match_date = datetime.fromisoformat(utc_str.replace("Z", "+00:00")).date()
+        except ValueError:
+            pass
 
     page_url = match_meta["pageUrl"]
     url = f"https://www.fotmob.com{page_url}"
@@ -66,38 +85,63 @@ async def fetch_match_players(
         season=SEASON,
         home_team=(match_meta.get("home") or {}).get("name", "Home"),
         away_team=(match_meta.get("away") or {}).get("name", "Away"),
+        match_date=match_date,
         match_id=match_id,
     )
 
     async with sem:
-        for attempt in range(3):
+        fotmob_players: list[RawPlayerMatchStats] = []
+        if cached is None:
+            for attempt in range(3):
+                try:
+                    resp = await client.get(url, timeout=20.0)
+                    if resp.status_code in (429, 500, 502, 503, 504):
+                        await asyncio.sleep(0.5 * (2**attempt))
+                        continue
+                    if resp.status_code != 200:
+                        break
+                    soup = BeautifulSoup(resp.text, "lxml")
+                    script = soup.find("script", id="__NEXT_DATA__")
+                    if not script or not script.string:
+                        break
+                    nd = json.loads(script.string)
+                    props = (nd.get("props") or {}).get("pageProps") or {}
+                    if (props.get("content") or {}).get("playerStats"):
+                        res = adapter._parse_match_details(props, query, match_id)
+                        fotmob_players = res.players
+                    break
+                except Exception:
+                    if attempt < 2:
+                        await asyncio.sleep(0.5 * (2**attempt))
+
+        if fotmob_players:
+            await cache.set(
+                cache_key,
+                {"players": [p.model_dump(mode="json") for p in fotmob_players]},
+                ttl_seconds=86400 * 30,
+            )
+            return comp.code, fotmob_players
+
+        # Fallback to ESPN when FotMob SSR lacks playerStats (skip amateur early Coupe de France ties)
+        if espn_adapter.supports_competition(comp) and comp.code != CompetitionCode.COUPE_DE_FRANCE:
             try:
-                resp = await client.get(url, timeout=20.0)
-                if resp.status_code in (429, 500, 502, 503, 504):
-                    await asyncio.sleep(0.5 * (2**attempt))
-                    continue
-                if resp.status_code != 200:
-                    return comp.code, []
-                soup = BeautifulSoup(resp.text, "lxml")
-                script = soup.find("script", id="__NEXT_DATA__")
-                if not script or not script.string:
-                    return comp.code, []
-                nd = json.loads(script.string)
-                props = (nd.get("props") or {}).get("pageProps") or {}
-                if not ((props.get("content") or {}).get("playerStats")):
-                    # Some early cup rounds lack detailed player stats
-                    await cache.set(cache_key, {"players": []}, ttl_seconds=86400 * 30)
-                    return comp.code, []
-                res = adapter._parse_match_details(props, query, match_id)
-                await cache.set(
-                    cache_key,
-                    {"players": [p.model_dump(mode="json") for p in res.players]},
-                    ttl_seconds=86400 * 30,
-                )
-                return comp.code, res.players
+                espn_query = query.model_copy(update={"match_id": None})
+                espn_res = await espn_adapter.fetch_match_stats(espn_query)
+                if espn_res.players:
+                    await cache.set(
+                        cache_key,
+                        {"players": [p.model_dump(mode="json") for p in espn_res.players]},
+                        ttl_seconds=86400 * 30,
+                    )
+                    return comp.code, espn_res.players
             except Exception:
-                if attempt < 2:
-                    await asyncio.sleep(0.5 * (2**attempt))
+                pass
+
+        await cache.set(
+            cache_key,
+            {"players": [], "checked_espn": True},
+            ttl_seconds=86400 * 30,
+        )
         return comp.code, []
 
 
@@ -111,7 +155,7 @@ def aggregate_season_players(
         for p in players:
             if p.minutes_played <= 0:
                 continue
-            key = f"id:{p.player_id}" if p.player_id else f"name:{p.player_name.lower()}|{p.team.lower()}"
+            key = f"{normalize_name(p.player_name)}|{normalize_name(p.team)}"
             buckets[key].append((comp_code, p))
 
     sum_fields = [
@@ -156,7 +200,9 @@ def aggregate_season_players(
     for key, entries in buckets.items():
         latest = entries[-1][1]
         pos_counts = Counter(p.position for _, p in entries)
-        dominant_pos = pos_counts.most_common(1)[0][0]
+        dominant_pos = PLAYER_POSITION_OVERRIDES.get(
+            normalize_name(latest.player_name), pos_counts.most_common(1)[0][0]
+        )
 
         team_counts = Counter(p.team for _, p in entries)
         dominant_team = team_counts.most_common(1)[0][0]
@@ -211,6 +257,7 @@ async def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     cache = MatchCache(db_path=CACHE_DB, max_memory_items=4096)
     adapter = FotMobAdapter()
+    espn_adapter = ESPNAdapter()
     sem = asyncio.Semaphore(CONCURRENCY)
 
     async with httpx.AsyncClient(headers=DEFAULT_HEADERS, follow_redirects=True) as client:
@@ -228,7 +275,7 @@ async def main() -> None:
 
         print(f"2. Fetching player stats for {len(all_jobs)} matches (concurrency={CONCURRENCY})...")
         match_tasks = [
-            fetch_match_players(client, sem, adapter, cache, info, m)
+            fetch_match_players(client, sem, adapter, espn_adapter, cache, info, m)
             for info, m in all_jobs
         ]
         match_results = await asyncio.gather(*match_tasks)

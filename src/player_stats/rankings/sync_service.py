@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 
 PLAYER_POSITION_OVERRIDES: dict[str, PositionGroup] = {
     "pedri": PositionGroup.CM,
+    "rodri": PositionGroup.CM,
+    "rodrigo hernandez": PositionGroup.CM,
 }
 
 SCHEMA_SQL = """
